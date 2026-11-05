@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     jwt_audience: str = 'bookd-client'
     otp_allowed_countries: str = '+31,+40'
     otp_provider: Literal['console', 'sms'] = 'console'
+    sms_account_sid: str | None = None
+    sms_auth_token: str | None = None
+    sms_from_number: str | None = None
     ai_enabled: bool = False
     ai_provider: Literal['fallback', 'openai-compatible'] = 'fallback'
     ai_api_key: str | None = None

@@ -5,6 +5,7 @@ import secrets
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+import httpx
 from redis.exceptions import RedisError
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -90,7 +91,10 @@ def request_otp(payload: OTPRequest, request: Request, db: Session = Depends(get
         raise conflict('Please wait before requesting another code')
     db.add(OTPChallenge(phone=phone, code_hash=hashlib.sha256(code.encode()).hexdigest(), expires_at=now + timedelta(minutes=5), last_sent_at=now))
     db.commit()
-    get_sms_provider().send_otp(phone, code)
+    try:
+        get_sms_provider().send_otp(phone, code)
+    except (RuntimeError, RedisError, httpx.HTTPError) as exc:
+        raise api_error(503, 'sms_unavailable', 'Verification is temporarily unavailable. Please try again later.') from exc
     return {'status': 'accepted', 'message': 'If the number is eligible, a verification code has been sent.'}
 
 
