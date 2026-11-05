@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    env:
+      PGPASSWORD: postgres
+      DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/bookd
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: bookd
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d bookd"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r apps/api/requirements.txt ruff mypy pip-audit
+      - run: python -m ruff check apps/api/tests
+      - run: python -m mypy apps/api/tests --ignore-missing-imports --follow-imports=skip
+      - run: cd apps/api && alembic upgrade head
+      - run: cd apps/api && python -m compileall -q app alembic
+      - run: cd apps/api && pytest -q
+      - run: pip-audit -r apps/api/requirements.txt
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run build --workspace apps/dashboard
+      - run: npm run typecheck
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
