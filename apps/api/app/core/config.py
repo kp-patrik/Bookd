@@ -28,6 +28,22 @@ class Settings(BaseSettings):
     sentry_dsn: str | None = None
     sentry_traces_sample_rate: float = 0.0
     feature_weekly_highlights: bool = False
+    highlights_min_reviews: int = 3
+    highlights_min_completed_bookings: int = 10
+    highlights_prior_rating: float = 4.0
+    highlights_prior_weight: int = 5
+    highlights_weight_rating: float = 0.45
+    highlights_weight_reviews: float = 0.15
+    highlights_weight_recency: float = 0.10
+    highlights_weight_bookings: float = 0.10
+    highlights_weight_repeat: float = 0.10
+    highlights_weight_reliability: float = 0.10
+    payments_mode: Literal['platform', 'connect'] = 'platform'
+    stripe_secret_key: str | None = None
+    stripe_webhook_secret: str | None = None
+    stripe_publishable_key: str | None = None
+    stripe_api_version: str = '2024-12-18.acacia'
+    crm_encryption_key: str | None = None
 
     model_config = SettingsConfigDict(env_file='.env', case_sensitive=False)
 

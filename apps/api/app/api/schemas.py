@@ -52,13 +52,14 @@ class BookingCreate(BaseModel):
     service_id: UUID
     staff_id: UUID | None = None
     starts_at: datetime
-    party_size: int = Field(default=1, ge=1, le=20)
+    party_size: int = Field(default=1, ge=1, le=1)
     idempotency_key: str = Field(min_length=8, max_length=128)
     hold: bool = True
 
 
 class BookingAction(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
+    idempotency_key: str = Field(min_length=8, max_length=128)
 
 
 class AvailabilityQuery(BaseModel):
@@ -66,6 +67,7 @@ class AvailabilityQuery(BaseModel):
     date_from: date
     date_to: date
     staff_id: UUID | None = None
+    location_id: UUID | None = None
 
     @model_validator(mode='after')
     def validate_range(self) -> 'AvailabilityQuery':
@@ -84,6 +86,8 @@ class BusinessOut(APIModel):
 
 class BookingOut(APIModel):
     id: UUID
+    business_id: UUID
+    location_id: UUID
     status: str
     starts_at: datetime
     ends_at: datetime

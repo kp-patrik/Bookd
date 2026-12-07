@@ -1,0 +1,48 @@
+{
+  "name": "dashboard",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint .",
+    "test:e2e": "playwright test",
+    "test:a11y": "playwright test --config playwright.a11y.config.ts",
+    "storybook": "storybook dev -p 6006",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@bookd/design-tokens": "0.1.0",
+    "@bookd/shared-i18n": "0.1.0",
+    "@hookform/resolvers": "^5.0.0",
+    "@tanstack/react-query": "^5.66.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-hook-form": "^7.15.0",
+    "zod": "^3.24.1",
+    "zustand": "^5.0.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
+    "@playwright/test": "^1.55.0",
+    "@storybook/react-vite": "^10.6.5",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "autoprefixer": "^10.4.20",
+    "eslint": "^9.23.0",
+    "oxlint": "^1.89.0",
+    "playwright": "^1.55.0",
+    "postcss": "^8.5.0",
+    "prettier": "^3.5.0",
+    "storybook": "^10.6.5",
+    "tailwindcss": "^3.4.17",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.5",
+    "vitest": "^3.2.4"
+  }
+}

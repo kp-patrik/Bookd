@@ -1,14 +1,16 @@
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db, require_business_role, require_user
 from app.api.errors import conflict, not_found
-from app.db.models import Business, PerkLedger, PerkRule, Reward, RewardRedemption, User, UserRole
+from app.db.models import Business, CustomerPointsBalance, PerkLedger, PerkRule, Referral, ReferralInvite, Reward, User, UserRole
+from app.services.perks import PerkEngine
 
 router = APIRouter(prefix='/perks', tags=['perks'])
 
@@ -67,7 +69,12 @@ def delete_rule(rule_id: UUID, db: Session = Depends(get_db), user: User = Depen
 
 @router.get('/balance')
 def balance(db: Session = Depends(get_db), user: User = Depends(require_user)) -> dict[str, int]:
-    points = db.scalar(select(func.coalesce(func.sum(PerkLedger.points), 0)).where(PerkLedger.customer_id == user.id)) or 0
+    points = db.scalar(select(CustomerPointsBalance.points).where(CustomerPointsBalance.customer_id == user.id))
+    if points is None:
+        points = int(db.scalar(select(func.coalesce(func.sum(PerkLedger.points), 0)).where(
+            PerkLedger.customer_id == user.id,
+            PerkLedger.expired_at.is_(None),
+        )) or 0)
     return {'points': int(points)}
 
 
@@ -84,18 +91,65 @@ def rewards(db: Session = Depends(get_db), user: User = Depends(require_user)) -
 
 class RedeemRequest(BaseModel):
     reward_id: UUID
+    idempotency_key: str = Field(min_length=8, max_length=128)
 
 
 @router.post('/redeem', dependencies=[Depends(require_user)])
 def redeem(payload: RedeemRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, object]:
-    reward = db.scalar(select(Reward).where(Reward.id == payload.reward_id, Reward.active.is_(True)))
-    if reward is None:
-        raise not_found('Reward not found')
-    total = int(db.scalar(select(func.coalesce(func.sum(PerkLedger.points), 0)).where(PerkLedger.customer_id == user.id)) or 0)
-    if total < reward.points_cost:
-        raise conflict('You do not have enough points')
-    redemption = RewardRedemption(reward_id=reward.id, customer_id=user.id, points_spent=reward.points_cost)
-    db.add(redemption)
-    db.add(PerkLedger(business_id=reward.business_id, customer_id=user.id, points=-reward.points_cost, balance_after=total - reward.points_cost, reason=f'Redeemed {reward.name}'))
+    try:
+        redemption = PerkEngine(db).redeem(
+            customer_id=user.id,
+            reward_id=payload.reward_id,
+            idempotency_key=payload.idempotency_key,
+        )
+    except ValueError as exc:
+        raise not_found(str(exc)) from exc
+    except PermissionError as exc:
+        raise conflict(str(exc)) from exc
     db.commit()
     return {'status': 'redeemed', 'redemption_id': redemption.id}
+
+
+@router.get('/referral')
+def referral_code(db: Session = Depends(get_db), user: User = Depends(require_user)) -> dict[str, str]:
+    invite = db.scalar(select(ReferralInvite).where(ReferralInvite.owner_id == user.id))
+    if invite is None:
+        invite = ReferralInvite(owner_id=user.id, code=f'BOOKD-{uuid4().hex[:8].upper()}')
+        db.add(invite)
+        db.commit()
+        db.refresh(invite)
+    return {'code': invite.code, 'link': f'https://bookd.app/invite/{invite.code}'}
+
+
+class ReferralApplyRequest(BaseModel):
+    code: str = Field(min_length=8, max_length=64)
+    business_id: UUID
+
+
+@router.post('/referral/apply')
+def apply_referral(payload: ReferralApplyRequest, db: Session = Depends(get_db), user: User = Depends(require_user)) -> dict[str, object]:
+    invite = db.scalar(select(ReferralInvite).where(ReferralInvite.code == payload.code.upper()))
+    if invite is None:
+        raise not_found('Referral code not found')
+    if invite.owner_id == user.id:
+        raise conflict('You cannot refer yourself')
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    referrals_today = db.scalar(select(func.count(Referral.id)).where(
+        Referral.referrer_id == invite.owner_id,
+        Referral.created_at >= today,
+    )) or 0
+    if referrals_today >= 5:
+        raise conflict('Daily referral limit reached')
+    referral = Referral(
+        business_id=payload.business_id,
+        referrer_id=invite.owner_id,
+        referred_id=user.id,
+        code=invite.code,
+    )
+    db.add(referral)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise conflict('Referral already applied') from exc
+    return {'status': 'applied', 'referral_id': referral.id}

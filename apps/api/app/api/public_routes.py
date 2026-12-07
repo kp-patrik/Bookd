@@ -19,4 +19,5 @@ PUBLIC_ROUTES: set[tuple[str, str]] = {
     ('GET', '/api/v1/reviews/business/{business_id}'),
     ('GET', '/api/v1/ai/booking-parse'),
     ('GET', '/api/v1/ai/businesses/{business_id}/review-summary'),
+    ('GET', '/api/v1/me/export/download/{token}'),
 }

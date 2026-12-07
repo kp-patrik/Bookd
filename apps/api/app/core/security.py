@@ -38,7 +38,8 @@ def _decode(token: str) -> dict[str, object]:
         body, signature = token.split('.', 1)
         expected = hmac.new(get_settings().jwt_secret.encode(), body.encode(), hashlib.sha256).digest()
         supplied = base64.urlsafe_b64decode(signature + '=' * (-len(signature) % 4))
-        if not hmac.compare_digest(expected, supplied):
+        canonical_signature = base64.urlsafe_b64encode(supplied).decode().rstrip('=')
+        if canonical_signature != signature or not hmac.compare_digest(expected, supplied):
             raise ValueError
         payload = json.loads(base64.urlsafe_b64decode(body + '=' * (-len(body) % 4)))
         if int(payload['exp']) <= int(datetime.now(UTC).timestamp()):

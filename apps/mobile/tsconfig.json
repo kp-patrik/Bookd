@@ -1,0 +1,13 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": {
+      "@bookd/design-tokens": ["../../packages/design-tokens/src"],
+      "@bookd/shared-i18n": ["../../packages/shared-i18n/src"]
+    }
+  },
+  "compilerOptions": {
+    "strict": true
+  }
+}

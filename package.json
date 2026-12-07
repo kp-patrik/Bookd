@@ -1,0 +1,23 @@
+{
+  "name": "bookd-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:dashboard": "npm run dev --workspace apps/dashboard",
+    "dev:mobile": "npm run start --workspace apps/mobile",
+    "dev:api": "python -m uvicorn apps.api.app.main:app --reload --host 0.0.0.0 --port 8000",
+    "build:dashboard": "npm run build --workspace apps/dashboard",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspace apps/mobile --if-present && npx tsc -p apps/dashboard/tsconfig.app.json --noEmit",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20",
+    "npm": ">=10"
+  },
+  "packageManager": "npm@10.9.0"
+}

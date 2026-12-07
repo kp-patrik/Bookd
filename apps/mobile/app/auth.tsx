@@ -1,0 +1,14 @@
+import { useState } from 'react';
+import { router } from 'expo-router';
+import { Pressable, SafeAreaView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useTheme } from '../src/ThemeProvider';
+import { featureFlags } from '../src/featureFlags';
+
+export default function AuthScreen() {
+  const { theme } = useTheme();
+  const styles = createStyles(theme);
+  const [phone, setPhone] = useState('');
+  return <SafeAreaView style={styles.safeArea}><View style={styles.container}><Text style={styles.eyebrow}>One last step</Text><Text style={styles.title}>Save your booking.</Text><Text style={styles.subtitle}>Sign in to confirm. We’ll keep your slot held for 5 minutes while you do it.</Text>{featureFlags.appleAuth && <Pressable style={styles.social}><Text style={styles.socialText}>Continue with Apple</Text></Pressable>}{featureFlags.googleAuth && <Pressable style={styles.social}><Text style={styles.socialText}>Continue with Google</Text></Pressable>}<Text style={styles.or}>or use your phone</Text><TextInput value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="+31 6 1234 5678" placeholderTextColor={theme.textMuted} style={styles.input} /><Pressable onPress={() => router.replace('/')} style={styles.primary}><Text style={styles.primaryText}>Send OTP</Text></Pressable><Pressable onPress={() => router.back()} style={styles.skip}><Text style={styles.secondary}>Continue as guest</Text></Pressable></View></SafeAreaView>;
+}
+
+function createStyles(theme: ReturnType<typeof useTheme>['theme']) { return StyleSheet.create({ safeArea: { flex: 1, backgroundColor: theme.bg }, container: { flex: 1, padding: 20, paddingTop: 56 }, eyebrow: { color: theme.primary, fontSize: 12, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase' }, title: { color: theme.textPrimary, fontSize: 30, fontWeight: '700', marginTop: 8 }, subtitle: { color: theme.textSecondary, fontSize: 15, lineHeight: 22, marginTop: 10, marginBottom: 24 }, social: { minHeight: 48, borderRadius: 24, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface1, justifyContent: 'center', alignItems: 'center', marginBottom: 10 }, socialText: { color: theme.textPrimary, fontWeight: '700' }, or: { color: theme.textMuted, textAlign: 'center', marginVertical: 16 }, input: { minHeight: 52, borderRadius: 12, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface2, color: theme.textPrimary, paddingHorizontal: 14, marginBottom: 12 }, primary: { minHeight: 48, borderRadius: 24, backgroundColor: theme.primary, alignItems: 'center', justifyContent: 'center' }, primaryText: { color: theme.textPrimary, fontWeight: '700' }, skip: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 'auto' }, secondary: { color: theme.textSecondary, fontWeight: '600' } }); }

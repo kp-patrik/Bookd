@@ -25,3 +25,11 @@ def not_found(message: str) -> HTTPException:
 
 def conflict(message: str, details: Any = None) -> HTTPException:
     return api_error(status.HTTP_409_CONFLICT, 'conflict', message, details)
+
+
+def service_unavailable(message: str) -> HTTPException:
+    return api_error(status.HTTP_503_SERVICE_UNAVAILABLE, 'service_unavailable', message)
+
+
+def slot_taken(details: Any = None) -> HTTPException:
+    return api_error(status.HTTP_409_CONFLICT, 'slot_taken', 'That time is no longer available', details)

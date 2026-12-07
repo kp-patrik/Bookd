@@ -60,9 +60,8 @@ class BookingStatus(str, enum.Enum):
 
 
 class PaymentStatus(str, enum.Enum):
-    pending = 'pending'
-    authorized = 'authorized'
-    captured = 'captured'
+    requires_payment = 'requires_payment'
+    succeeded = 'succeeded'
     failed = 'failed'
     refunded = 'refunded'
     partially_refunded = 'partially_refunded'
@@ -91,9 +90,22 @@ class User(BaseModel, SoftDeleteMixin):
     role: Mapped[UserRole] = mapped_column(Enum(UserRole, name='user_role'), default=UserRole.customer, nullable=False)
     timezone: Mapped[str] = mapped_column(String(64), default='UTC', nullable=False)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    deletion_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    anonymized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     identities: Mapped[list[AuthIdentity]] = relationship(back_populates='user', cascade='all, delete-orphan')
     devices: Mapped[list[Device]] = relationship(back_populates='user', cascade='all, delete-orphan')
+
+
+class CustomerProfile(BaseModel):
+    __tablename__ = 'customer_profiles'
+    __table_args__ = (UniqueConstraint('business_id', 'customer_id', name='uq_customer_profile_business_customer'),)
+
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('businesses.id', ondelete='CASCADE'), nullable=False)
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    encrypted_private_notes: Mapped[str | None] = mapped_column(Text)
+    blocked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class AuthIdentity(BaseModel):
@@ -159,6 +171,8 @@ class Business(BaseModel, SoftDeleteMixin):
     website_url: Mapped[str | None] = mapped_column(String(500))
     timezone: Mapped[str] = mapped_column(String(64), default='UTC', nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default='EUR', nullable=False)
+    free_cancellation_hours: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+    deposit_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal('0'), nullable=False)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     owner: Mapped[User] = relationship()
     locations: Mapped[list[Location]] = relationship(back_populates='business', cascade='all, delete-orphan')
@@ -191,6 +205,7 @@ class BusinessHours(BaseModel):
     weekday: Mapped[int] = mapped_column(Integer, nullable=False)
     opens_at: Mapped[Time] = mapped_column(Time, nullable=False)
     closes_at: Mapped[Time] = mapped_column(Time, nullable=False)
+    breaks: Mapped[list[dict[str, str]]] = mapped_column(JSONB, default=list, nullable=False)
     is_closed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     location: Mapped[Location] = relationship(back_populates='hours')
 
@@ -245,6 +260,7 @@ class Service(BaseModel, SoftDeleteMixin):
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     buffer_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    deposit_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal('0'), nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     business: Mapped[Business] = relationship(back_populates='services')
     category: Mapped[ServiceCategory | None] = relationship(back_populates='services')
@@ -264,6 +280,18 @@ class Staff(BaseModel, SoftDeleteMixin):
     user: Mapped[User] = relationship()
     services: Mapped[list[StaffService]] = relationship(back_populates='staff', cascade='all, delete-orphan')
     schedules: Mapped[list[StaffSchedule]] = relationship(back_populates='staff', cascade='all, delete-orphan')
+
+
+class StaffInvitation(BaseModel):
+    __tablename__ = 'staff_invitations'
+    __table_args__ = (UniqueConstraint('token_hash', name='uq_staff_invitation_token'),)
+
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('businesses.id', ondelete='CASCADE'), nullable=False)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    role: Mapped[UserRole] = mapped_column(Enum(UserRole, name='staff_invitation_role'), default=UserRole.staff, nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class StaffService(BaseModel):
@@ -371,8 +399,9 @@ class Payment(BaseModel):
     provider: Mapped[str] = mapped_column(String(32), default='stripe', nullable=False)
     provider_payment_id: Mapped[str | None] = mapped_column(String(255), unique=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    amount_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
-    status: Mapped[PaymentStatus] = mapped_column(Enum(PaymentStatus, name='payment_status'), default=PaymentStatus.pending, nullable=False)
+    status: Mapped[PaymentStatus] = mapped_column(Enum(PaymentStatus, name='payment_status'), default=PaymentStatus.requires_payment, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
 
 
@@ -392,7 +421,20 @@ class Refund(BaseModel):
     payment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('payments.id'), nullable=False)
     provider_refund_id: Mapped[str | None] = mapped_column(String(255), unique=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    amount_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
     reason: Mapped[str | None] = mapped_column(String(255))
+
+
+class WebhookEvent(BaseModel):
+    __tablename__ = 'webhook_events'
+
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    event_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MembershipPlan(BaseModel, SoftDeleteMixin):
@@ -443,6 +485,18 @@ class PerkRule(BaseModel, SoftDeleteMixin):
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
+class MarketingCampaign(BaseModel, SoftDeleteMixin):
+    __tablename__ = 'marketing_campaigns'
+
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('businesses.id', ondelete='CASCADE'), nullable=False)
+    name: Mapped[str] = mapped_column(String(180), nullable=False)
+    audience: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default='draft', nullable=False)
+    sent_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    open_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
 class PerkLedger(BaseModel):
     __tablename__ = 'perk_ledger'
 
@@ -455,6 +509,26 @@ class PerkLedger(BaseModel):
     reference_type: Mapped[str | None] = mapped_column(String(64))
     reference_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     award_key: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CustomerPointsBalance(BaseModel):
+    __tablename__ = 'customer_points_balances'
+    __table_args__ = (UniqueConstraint('customer_id', name='uq_customer_points_balance'),)
+
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class CustomerTier(BaseModel):
+    __tablename__ = 'customer_tiers'
+    __table_args__ = (UniqueConstraint('customer_id', 'business_id', name='uq_customer_business_tier'),)
+
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('businesses.id', ondelete='CASCADE'), nullable=False)
+    tier_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('tiers.id', ondelete='SET NULL'))
+    points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
 
 class Reward(BaseModel, SoftDeleteMixin):
@@ -476,6 +550,7 @@ class RewardRedemption(BaseModel):
     points_spent: Mapped[int] = mapped_column(Integer, nullable=False)
     redeemed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
 
 
 class Referral(BaseModel):
@@ -485,8 +560,16 @@ class Referral(BaseModel):
     business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('businesses.id'), nullable=False)
     referrer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'), nullable=False)
     referred_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'), nullable=False)
-    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ReferralInvite(BaseModel):
+    __tablename__ = 'referral_invites'
+    __table_args__ = (UniqueConstraint('owner_id', name='uq_referral_invite_owner'),)
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
 
 
 class Review(BaseModel, SoftDeleteMixin):
@@ -521,6 +604,21 @@ class WeeklyHighlight(BaseModel):
     score_breakdown: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
 
 
+class HallOfFame(BaseModel):
+    __tablename__ = 'hall_of_fame'
+    __table_args__ = (
+        UniqueConstraint('category_id', 'city', 'entity_type', 'entity_id', name='uq_hall_of_fame_entity'),
+    )
+
+    category_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('category_taxonomy.id', ondelete='CASCADE'), nullable=False)
+    city: Mapped[str] = mapped_column(String(100), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    entity_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    wins: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_week_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    best_score: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
+
+
 class ReviewPhoto(BaseModel):
     __tablename__ = 'review_photos'
 
@@ -547,6 +645,7 @@ class Notification(BaseModel):
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivery_key: Mapped[str | None] = mapped_column(String(255), unique=True)
 
 
 class NotificationPreference(BaseModel):
@@ -558,6 +657,34 @@ class NotificationPreference(BaseModel):
     push_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     email_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     sms_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    quiet_hours_start: Mapped[Time | None] = mapped_column(Time)
+    quiet_hours_end: Mapped[Time | None] = mapped_column(Time)
+
+
+class PushDevice(BaseModel):
+    __tablename__ = 'push_devices'
+    __table_args__ = (UniqueConstraint('expo_token', name='uq_push_device_token'),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    expo_token: Mapped[str] = mapped_column(String(255), nullable=False)
+    platform: Mapped[str] = mapped_column(String(20), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class NotificationDelivery(BaseModel):
+    __tablename__ = 'notification_deliveries'
+    __table_args__ = (UniqueConstraint('notification_id', 'channel', 'device_id', name='uq_notification_delivery_target'),)
+
+    notification_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('notifications.id', ondelete='CASCADE'), nullable=False)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('push_devices.id', ondelete='SET NULL'))
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default='pending', nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    provider_id: Mapped[str | None] = mapped_column(String(255))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AuditLog(BaseModel):
@@ -587,6 +714,7 @@ class OutboxEvent(BaseModel):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    dead_lettered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class IdempotencyRecord(BaseModel):
@@ -598,6 +726,30 @@ class IdempotencyRecord(BaseModel):
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     status_code: Mapped[int] = mapped_column(Integer, nullable=False)
     response_body: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+
+
+class Consent(BaseModel):
+    __tablename__ = 'consents'
+    __table_args__ = (UniqueConstraint('user_id', 'consent_type', 'version', name='uq_user_consent_version'),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    consent_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[str] = mapped_column(String(32), nullable=False)
+    granted: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class DataExport(BaseModel):
+    __tablename__ = 'data_exports'
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default='pending', nullable=False)
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 Index('ix_bookings_staff_starts_at', Booking.staff_id, Booking.starts_at)

@@ -1,0 +1,5 @@
+Bookd API database migrations.
+
+Run from apps/api:
+  alembic upgrade head
+  alembic downgrade -1
